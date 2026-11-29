@@ -537,6 +537,9 @@
       <label>Rol</label>
       <select id="mj-role"><option value="Todos">Todos (janijim y madrijim)</option><option value="Janij/a">Janijim</option><option value="Madrij/a">Madrijim</option></select>
       <div class="sep"></div>
+      <label>Edad</label>
+      <select id="mj-edad"><option value="all">Todas</option><option value="u11">Hasta 11</option><option value="a12">12 y 13</option><option value="a14">14 y 15</option><option value="a16">16 y 17</option><option value="a18">18 para arriba</option></select>
+      <div class="sep"></div>
       <label>Gráfico</label>
       <div class="cat-tabs"><button class="cat-tab active" id="mj-v-acum">Acumulado</button><button class="cat-tab" id="mj-v-nuevos">Nuevos por semana</button></div>
       <div class="sep"></div>
@@ -1653,7 +1656,7 @@ function showError(msg) {
 (function () {
   var COL = { 2022: '#8d96b8', 2023: '#5f4ea3', 2024: '#d0648f', 2025: '#2456a6', 2026: '#c9a400', 2027: '#1c2a5e' };
   var YEARS = [2022, 2023, 2024, 2025, 2026, 2027], ALL = 'Todas las ciudades';
-  var D = null, S = { city: ALL, role: 'Todos', vista: 'acum', anios: YEARS.slice() };
+  var D = null, SRC = null, CACHE = {}, S = { city: ALL, role: 'Todos', edad: 'all', vista: 'acum', anios: YEARS.slice() };
   var $ = function (id) { return document.getElementById(id); };
   var NS = 'http://www.w3.org/2000/svg';
   function sv(tag, a, kids) { var e = document.createElementNS(NS, tag); Object.keys(a || {}).forEach(function (k) { e.setAttribute(k, a[k]); }); (kids || []).forEach(function (c) { e.append(c); }); return e; }
@@ -1683,6 +1686,15 @@ function showError(msg) {
   var MESL = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 
   // filas de la planilla 2027 [fecha, rol, nombre, apellido, ciudad] -> inscripciones únicas
+  // edad al 3 de enero del año de la edición (según fecha de nacimiento ISO o dd/mm/aaaa)
+  function ageAt(dob, y) {
+    var s = String(dob || '').trim(), m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s), by, bm, bd;
+    if (m) { by = +m[1]; bm = +m[2]; bd = +m[3]; }
+    else { m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(s); if (!m) return null; bd = +m[1]; bm = +m[2]; by = +m[3]; }
+    var a = y - by - ((bm > 1 || (bm === 1 && bd > 3)) ? 1 : 0);
+    return a >= 5 && a <= 40 ? a : null;
+  }
+  var AGES = { all: null, u11: [0, 11], a12: [12, 13], a14: [14, 15], a16: [16, 17], a18: [18, 99] };
   function records2027(rows) {
     var re = /^(\d{1,2})\/(\d{1,2})\/(\d{4}) (\d{1,2}):(\d{2})(?::(\d{2}))?$/, cands = new Map(), out = [];
     rows.forEach(function (r) {
@@ -1690,21 +1702,22 @@ function showError(msg) {
       var t = new Date(Date.UTC(+m[3], +m[2] - 1, +m[1], +m[4], +m[5], +(m[6] || 0)));
       var key = r[2] && r[3] && String(r[2]).trim() && String(r[3]).trim() ? norm(r[2]) + '|' + norm(r[3]) : null;
       var k = t.getTime() + '#' + key;
-      if (!cands.has(k)) cands.set(k, { t: t, key: key, role: String(r[1] || '').trim(), q: r[4] });
+      if (!cands.has(k)) cands.set(k, { t: t, key: key, role: String(r[1] || '').trim(), q: r[4], dob: r[5] });
     });
     var recs = Array.from(cands.values()).sort(function (a, b) { return a.t - b.t; }), seen = {};
     recs.forEach(function (x) {
       if (x.key && seen[x.key]) return; if (x.key) seen[x.key] = 1;
       var role = x.role === 'Janij/a' || x.role === 'Madrij/a' ? x.role : '?', n = norm(x.q), city = null;
       for (var i = 0; i < KEYS.length; i++) if (KEYS[i][1].test(n)) { city = KEYS[i][0]; break; }
-      out.push({ year: 2027, t: x.t.toISOString().slice(0, 19), role: role, city: city || 'Otras ciudades' });
+      out.push({ year: 2027, t: x.t.toISOString().slice(0, 19), role: role, city: city || 'Otras ciudades', age: ageAt(x.dob, 2027) });
     });
     return out;
   }
 
-  function buildMajane(past, rec27, todayMs) {
+  function buildMajane(past, rec27, todayMs, ageKey) {
     var ALLC = ALL, CUR = 2027, VALID = [2023, 2025, 2026], UMBRAL = 25, ROLES = ['Todos', 'Janij/a', 'Madrij/a'];
-    var R = past.concat(rec27).map(function (x) {
+    var rng = AGES[ageKey || 'all'];
+    var R = past.concat(rec27).filter(function (x) { return !rng || (x.age != null && x.age >= rng[0] && x.age <= rng[1]); }).map(function (x) {
       var d = utc(+x.t.slice(0, 4), +x.t.slice(5, 7), +x.t.slice(8, 10));
       return { year: x.year, d: d, role: x.role, city: x.city, pre: d < utc(x.year - 1, 8, 1) };
     });
@@ -1736,15 +1749,16 @@ function showError(msg) {
     var RES = {}; resumen.forEach(function (r) { RES[r.year + '|' + r.city + '|' + r.role] = r; });
     var share = function (y, c, r) { var a = RES[y + '|' + c + '|' + r]; return !a || !a.total_cap ? null : a.al_corte_sin_pre / a.total_cap; };
     var cumshape = function (y, c, r, w) { var s = sel(y, c, r, false).filter(function (x) { return x.d <= capd(y); }); if (!s.length) return null; return s.filter(function (x) { return wk(x) <= w; }).length / s.length; };
-    var ownRatios = function (c, r) { var cur = RES[CUR + '|' + c + '|' + r].al_corte_sin_pre; return VALID.filter(function (y) { return share(y, c, r); }).map(function (y) { return cur / share(y, c, r); }); };
+    var ownRatios = function (c, r) { var cur = RES[CUR + '|' + c + '|' + r].al_corte_sin_pre; return VALID.filter(function (y) { return share(y, c, r) && isFinite(cur / share(y, c, r)); }).map(function (y) { return cur / share(y, c, r); }); };
     var proy = [], totC = {};
-    ROLES.forEach(function (r) { if (!RES[CUR + '|' + ALLC + '|' + r]) return; var ps = ownRatios(ALLC, r); totC[r] = [Math.min.apply(null, ps), median(ps), Math.max.apply(null, ps)]; });
+    ROLES.forEach(function (r) { if (!RES[CUR + '|' + ALLC + '|' + r]) return; var ps = ownRatios(ALLC, r); if (ps.length) totC[r] = [Math.min.apply(null, ps), median(ps), Math.max.apply(null, ps)]; });
     CITIES.forEach(function (c) { ROLES.forEach(function (r) {
       var k = CUR + '|' + c + '|' + r; if (!RES[k]) return;
       var cur = RES[k].al_corte_sin_pre, row = { city: c, role: r, actual: cur }, lo, mid, hi;
-      if (cur >= UMBRAL || c === ALLC) { var ps = ownRatios(c, r); lo = Math.min.apply(null, ps); mid = median(ps); hi = Math.max.apply(null, ps); row.metodo = 'ritmo propio'; }
+      if (cur >= UMBRAL || c === ALLC) { var ps = ownRatios(c, r); if (!ps.length) { proy.push({ city: c, role: r, actual: cur, metodo: 'sin base histórica', bajo: null, medio: null, alto: null, confianza: null }); return; } lo = Math.min.apply(null, ps); mid = median(ps); hi = Math.max.apply(null, ps); row.metodo = 'ritmo propio'; }
       else {
-        var sh = VALID.filter(function (y) { return RES[y + '|' + c + '|' + r]; }).map(function (y) { return RES[y + '|' + c + '|' + r].total_cap / RES[y + '|' + ALLC + '|' + r].total_cap; });
+        if (!totC[r]) { proy.push({ city: c, role: r, actual: cur, metodo: 'sin base histórica', bajo: null, medio: null, alto: null, confianza: null }); return; }
+        var sh = VALID.filter(function (y) { return RES[y + '|' + c + '|' + r] && RES[y + '|' + ALLC + '|' + r].total_cap; }).map(function (y) { return RES[y + '|' + c + '|' + r].total_cap / RES[y + '|' + ALLC + '|' + r].total_cap; });
         var m = sh.reduce(function (a, b) { return a + b; }, 0) / VALID.length;
         lo = totC[r][0] * m; mid = totC[r][1] * m; hi = totC[r][2] * m; row.metodo = 'participación histórica';
       }
@@ -1782,12 +1796,12 @@ function showError(msg) {
   // lee la planilla 2027 con la sesión de Google (solo fecha, rol, nombre, apellido y ciudad)
   function fetchSheet() {
     if (typeof accessToken === 'undefined' || !accessToken) return Promise.reject(new Error('sin sesión de Google'));
-    var q = ['B2:B', 'J2:L', 'Q2:Q'].map(function (r) { return 'ranges=' + encodeURIComponent("'" + MJ_TAB + "'!" + r); }).join('&');
+    var q = ['B2:B', 'J2:L', 'N2:N', 'Q2:Q'].map(function (r) { return 'ranges=' + encodeURIComponent("'" + MJ_TAB + "'!" + r); }).join('&');
     return fetch('https://sheets.googleapis.com/v4/spreadsheets/' + MJ_SHEET + '/values:batchGet?majorDimension=ROWS&' + q, { headers: { Authorization: 'Bearer ' + accessToken } })
       .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
       .then(function (j) {
-        var v = j.valueRanges.map(function (x) { return x.values || []; }), n = Math.max(v[0].length, v[1].length, v[2].length), rows = [];
-        for (var i = 0; i < n; i++) { var a = v[0][i] || [], b = v[1][i] || [], c = v[2][i] || []; rows.push([a[0], b[0], b[1], b[2], c[0]]); }
+        var v = j.valueRanges.map(function (x) { return x.values || []; }), n = Math.max(v[0].length, v[1].length, v[2].length, v[3].length), rows = [];
+        for (var i = 0; i < n; i++) { var a = v[0][i] || [], b = v[1][i] || [], d = v[2][i] || [], c = v[3][i] || []; rows.push([a[0], b[0], b[1], b[2], c[0], d[0]]); }
         return rows;
       });
   }
@@ -1796,11 +1810,11 @@ function showError(msg) {
     $('mj-take').textContent = 'Cargando…';
     var past = fetch('majane-past.json', { cache: 'no-cache' }).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
     Promise.all([past, fetchSheet()]).then(function (a) {
-      var built = buildMajane(a[0], records2027(a[1]), Date.now()); built.generado = new Date().toISOString(); built.vivo = true; return built;
+      SRC = { past: a[0], rec: records2027(a[1]), now: Date.now() }; CACHE = {}; var built = buildMajane(SRC.past, SRC.rec, SRC.now, 'all'); CACHE.all = built; built.generado = new Date().toISOString(); built.vivo = true; return built;
     }).catch(function (e) {
       // sin acceso a la planilla: usa la copia guardada
-      return fetch('majane-data.json', { cache: 'no-cache' }).then(function (r) { return r.json(); }).then(function (d) { d.vivo = false; d.motivo = e.message; return d; });
-    }).then(function (d) { var first = !D; D = d; if (first) init(); render(); })
+      return fetch('majane-data.json', { cache: 'no-cache' }).then(function (r) { return r.json(); }).then(function (d) { SRC = null; d.vivo = false; d.motivo = e.message; return d; });
+    }).then(function (d) { var first = !D; D = d; S.edad = 'all'; if (first) init(); render(); })
       .catch(function (e) { $('mj-take').textContent = 'No se pudieron cargar los datos del Majané: ' + e.message; });
   }
   function init() {
@@ -1810,6 +1824,11 @@ function showError(msg) {
     $('mj-refresh').onclick = function () { load(true); };
     $('mj-city').onchange = function () { S.city = this.value; render(); };
     $('mj-role').onchange = function () { S.role = this.value; render(); };
+    $('mj-edad').onchange = function () {
+      if (!SRC) return; S.edad = this.value;
+      if (!CACHE[S.edad]) { var b = buildMajane(SRC.past, SRC.rec, SRC.now, S.edad); b.generado = CACHE.all.generado; b.vivo = true; CACHE[S.edad] = b; }
+      D = CACHE[S.edad]; render();
+    };
     $('mj-v-acum').onclick = function () { S.vista = 'acum'; render(); };
     $('mj-v-nuevos').onclick = function () { S.vista = 'nuevos'; render(); };
     YEARS.forEach(function (y) {
@@ -1823,18 +1842,20 @@ function showError(msg) {
     if (!D) return;
     var sem = D.semanas, wc = sem[0].wc, wcur = sem[0].wcur, corte = sem[0].corte, wend = sem[sem.length - 1].w;
     var sel = S.city === ALL ? 'todas las ciudades' : S.city;
-    $('mj-city').value = S.city; $('mj-role').value = S.role;
+    $('mj-city').value = S.city; $('mj-role').value = S.role; $('mj-edad').value = S.edad; $('mj-edad').disabled = !SRC; $('mj-edad').title = SRC ? '' : 'El filtro por edad necesita acceso a la planilla';
     $('mj-v-acum').classList.toggle('active', S.vista === 'acum'); $('mj-v-nuevos').classList.toggle('active', S.vista === 'nuevos');
     $('mj-years').querySelectorAll('.mpill').forEach(function (b) { var on = S.anios.indexOf(+b.dataset.y) >= 0; b.classList.toggle('on', on); b.classList.toggle('off', !on); });
     var g = function (y) { return D.resumen.find(function (r) { return r.year === y && r.city === S.city && r.role === S.role; }); };
     var pr = D.proyeccion.find(function (r) { return r.city === S.city && r.role === S.role; });
     var hoy = g(2027) ? g(2027).al_corte_sin_pre : 0, ref = g(2026) ? g(2026).al_corte_sin_pre : 0;
     var vp = ref ? Math.round((hoy / ref - 1) * 100) : null;
-    var t = 'Al ' + corte + ' hay <b>' + hoy + '</b> inscriptos en 2027 (' + sel + ', ' + roleName(S.role) + ')';
+    var edTxt = S.edad === 'all' ? '' : ', ' + $('mj-edad').selectedOptions[0].textContent.toLowerCase().replace(/^(\d)/, '$1').replace(/^/, 'edad ');
+    var t = 'Al ' + corte + ' hay <b>' + hoy + '</b> inscriptos en 2027 (' + sel + ', ' + roleName(S.role) + edTxt + ')';
     if (vp != null) t += ', <b>' + Math.abs(vp) + '%</b> ' + (vp >= 0 ? 'más' : 'menos') + ' que a esta misma fecha de 2026';
     t += pr && pr.medio != null ? '. Al ritmo de años anteriores el cierre sería de unos <b>' + pr.medio + '</b> (entre <b>' + pr.bajo + '</b> y <b>' + pr.alto + '</b>).' : '.';
     $('mj-take').innerHTML = t;
     $('mj-stamp').textContent = D.vivo ? 'Leído de la planilla de inscripciones al abrir esta pestaña: ' + new Date(D.generado).toLocaleString('es-AR', { dateStyle: 'long', timeStyle: 'short' }) : 'Sin acceso a la planilla (' + (D.motivo || '') + '). Copia guardada del ' + new Date(D.generado).toLocaleString('es-AR', { dateStyle: 'long' });
+    if (S.edad !== 'all') $('mj-stamp').textContent += ' · Edad calculada al 3 de enero de cada edición; no incluye a quienes no cargaron fecha de nacimiento.';
     var stat = function (l, v, m, c) { return '<div class="hl-stat"><div class="hl-stat__label">' + l + '</div><div class="hl-stat__value ' + (c || '') + '">' + v + '</div><div class="hl-stat__meta">' + m + '</div></div>'; };
     $('mj-kpis').innerHTML =
       stat('Inscriptos 2027', hoy, 'al ' + corte + ' · ' + sel + ', ' + roleName(S.role), 'highlight') +
